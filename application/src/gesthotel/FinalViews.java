@@ -1,0 +1,25 @@
+package gesthotel;
+import javafx.beans.property.SimpleStringProperty;
+import javafx.collections.FXCollections;
+import javafx.geometry.Insets;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
+import java.sql.*;
+import java.util.*;
+import java.math.BigDecimal;
+public class FinalViews {
+ static Button button(String name,Runnable action){Button b=new Button(name);b.setStyle("-fx-background-color:#1e3a5f;-fx-text-fill:white;-fx-padding:12px;");b.setOnAction(e->action.run());return b;}
+ static void error(Exception e){e.printStackTrace();new Alert(Alert.AlertType.ERROR,e.getMessage()).showAndWait();}
+ static VBox page(String title){Label l=new Label(title);l.setStyle("-fx-font-size:28px;-fx-font-weight:bold;");VBox v=new VBox(15,l);v.setPadding(new Insets(25));return v;}
+ static class Data extends VBox {
+  TableView<List<String>> table=new TableView<>(); Label count=new Label(); String sql; TextField filter=new TextField(); boolean numeric;
+  Data(String sql,boolean numeric){super(10);this.sql=sql;this.numeric=numeric;filter.setPromptText(numeric?"Numero reservation":"Type alerte");getChildren().addAll(new HBox(10,filter,button("Rechercher",this::load),button("Actualiser",()->{filter.clear();load();})),table,count);VBox.setVgrow(table,Priority.ALWAYS);load();}
+  void load(){try(Connection c=DatabaseConnection.getConnection();PreparedStatement p=c.prepareStatement(sql)){String f=filter.getText().trim();for(int i=1;i<=2;i++){if(f.isEmpty())p.setNull(i,numeric?Types.NUMERIC:Types.VARCHAR);else if(numeric)p.setBigDecimal(i,new BigDecimal(f));else p.setString(i,f.toUpperCase(Locale.ROOT));}try(ResultSet r=p.executeQuery()){table.getColumns().clear();table.getItems().clear();ResultSetMetaData m=r.getMetaData();int n=m.getColumnCount();for(int i=1;i<=n;i++){final int k=i-1;TableColumn<List<String>,String> col=new TableColumn<>(m.getColumnLabel(i));col.setPrefWidth(145);col.setCellValueFactory(x->new SimpleStringProperty(x.getValue().get(k)));table.getColumns().add(col);}while(r.next()){List<String> row=new ArrayList<>();for(int i=1;i<=n;i++)row.add(Objects.toString(r.getString(i),""));table.getItems().add(row);}count.setText(table.getItems().size()+" ligne(s)");}}catch(Exception e){error(e);}}
+ }
+ static Tab tab(String name,Data d){Tab t=new Tab(name,d);t.setClosable(false);return t;}
+ static String query(String table,String order){return "SELECT * FROM "+table+" WHERE (? IS NULL OR NumReserv=?) ORDER BY "+order;}
+ public static VBox paiements(){VBox v=page("Gestion des paiements");Data d=new Data(query("MOUVEMENTS_PAIEMENT","IdMouvement DESC"),true);Data r=new Data(query("REMBOURSEMENT","IdRemboursement DESC"),true);Data s=new Data("SELECT NumReserv, MONTANT_TOTAL, MONTANT_Reserv, MONTANT_PAYE, MONTANT_TOTAL-MONTANT_Reserv-MONTANT_PAYE AS RESTE FROM RESERVATION WHERE (? IS NULL OR NumReserv=?) ORDER BY NumReserv",true);TabPane tabs=new TabPane(tab("Mouvements",d),tab("Remboursements",r),tab("Soldes",s));Runnable refresh=()->{d.load();r.load();s.load();};v.getChildren().addAll(tabs,new HBox(10,button("Enregistrer paiement",()->operation(false,refresh)),button("Rembourser paiement",()->operation(true,refresh))));VBox.setVgrow(tabs,Priority.ALWAYS);return v;}
+ static void operation(boolean refund,Runnable refresh){Dialog<ButtonType> dialog=new Dialog<>();dialog.setTitle(refund?"Remboursement":"Paiement");TextField id=new TextField(),amount=new TextField();id.setPromptText("Numero reservation");amount.setPromptText("Montant");ComboBox<String> motif=new ComboBox<>(FXCollections.observableArrayList("ERREUR_PAIEMENT"));motif.getSelectionModel().selectFirst();VBox fields=new VBox(10,new Label("Reservation"),id,new Label("Montant"),amount);if(refund)fields.getChildren().addAll(new Label("Motif"),motif);dialog.getDialogPane().setContent(fields);dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK,ButtonType.CANCEL);if(dialog.showAndWait().orElse(ButtonType.CANCEL)!=ButtonType.OK)return;try(Connection c=DatabaseConnection.getConnection()){c.setAutoCommit(false);try(CallableStatement p=c.prepareCall(refund?"{call REMBOURSER_PAIEMENT(?,?,?)}":"{call ENREGISTRER_PAIEMENT(?,?)}")){p.setBigDecimal(1,new BigDecimal(id.getText().trim()));p.setBigDecimal(2,new BigDecimal(amount.getText().trim()));if(refund)p.setString(3,motif.getValue());p.execute();c.commit();}catch(Exception e){c.rollback();throw e;}refresh.run();new Alert(Alert.AlertType.INFORMATION,"Operation enregistree").showAndWait();}catch(Exception e){error(e);}}
+ public static VBox historiques(){VBox v=page("Historiques");TabPane t=new TabPane(tab("Reservations",new Data(query("MOUVEMENTS_RESERVATION","DATE_MOUVEMENT DESC"),true)),tab("Transferts",new Data(query("HISTORIQUE_TRANSFERT","IdTransfert DESC"),true)));v.getChildren().add(t);VBox.setVgrow(t,Priority.ALWAYS);return v;}
+ public static VBox alertes(){VBox v=page("Alertes - LMD / LDD / INSTANCE");Data d=new Data("SELECT * FROM ALERTES WHERE (? IS NULL OR TypeAlerte=?) ORDER BY IdAlerte DESC",false);v.getChildren().add(d);VBox.setVgrow(d,Priority.ALWAYS);return v;}
+}
